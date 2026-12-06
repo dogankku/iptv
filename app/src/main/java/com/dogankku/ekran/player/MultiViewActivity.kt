@@ -53,7 +53,8 @@ class MultiViewActivity : ComponentActivity() {
         }
         window.decorView.keepScreenOn = true
 
-        val list = channels.take(4)
+        val premium = (application as com.dogankku.ekran.App).premium.active.value
+        val list = channels.take(if (premium) 4 else com.dogankku.ekran.data.Premium.FREE_MULTIVIEW)
         if (list.isEmpty()) { finish(); return }
         // 2 kanalda 540p, 3-4 kanalda 360p sınırı: bant genişliği ve kod çözücü yükü için
         val maxH = if (list.size <= 2) 540 else 360

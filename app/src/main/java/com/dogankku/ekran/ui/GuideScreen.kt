@@ -1,5 +1,6 @@
 package com.dogankku.ekran.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -208,6 +209,14 @@ fun GuideScreen(vm: AppViewModel) {
                         vm.playProgramme(context, channels, index, p)
                         selected = null
                     }) { Text("Geçmiş yayını izle") }
+                } else if (ch != null && p.stop > now) {
+                    // İleri tarihli (veya süren) programı kaydet — Premium
+                    TextButton(onClick = {
+                        if (vm.record(ch, p.title, p.start, p.stop)) {
+                            Toast.makeText(context, if (p.start > now) "Kayıt planlandı" else "Kayıt başladı", Toast.LENGTH_SHORT).show()
+                            selected = null
+                        }
+                    }) { Text(if (p.start > now) "Kaydet (planla)" else "Kaydet") }
                 }
             },
             dismissButton = {
@@ -224,7 +233,7 @@ private fun xOf(t: Long, windowStart: Long): Dp = DP_PER_MIN * ((t - windowStart
 
 @Composable
 private fun NowLine(x: Dp) {
-    Box(Modifier.offset(x = x).width(2.dp).fillMaxHeight().background(Accent))
+    Box(Modifier.offset(x = x).width(2.dp).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
 }
 
 @Composable
@@ -273,7 +282,7 @@ private fun ProgCell(
             .padding(1.dp)
             .clip(RoundedCornerShape(4.dp))
             .background(bg)
-            .border(if (focused) 2.dp else 0.dp, if (focused) Accent else Color.Transparent, RoundedCornerShape(4.dp))
+            .border(if (focused) 2.dp else 0.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(4.dp))
             .combinedClickableCompat(onClick = onClick, interaction = interaction)
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {

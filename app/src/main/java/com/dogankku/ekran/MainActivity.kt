@@ -1,6 +1,11 @@
 package com.dogankku.ekran
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -19,22 +24,46 @@ import com.dogankku.ekran.ui.BrowseScreen
 import com.dogankku.ekran.ui.EkranTheme
 import com.dogankku.ekran.ui.EpisodesScreen
 import com.dogankku.ekran.ui.GuideScreen
+import com.dogankku.ekran.ui.PaywallDialog
 import com.dogankku.ekran.ui.PlaylistsScreen
+import com.dogankku.ekran.ui.ProfilesScreen
+import com.dogankku.ekran.ui.RecordingsScreen
+import com.dogankku.ekran.ui.SettingsScreen
 import com.dogankku.ekran.ui.Screen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { EkranTheme { AppRoot() } }
+        val openRecordings = intent?.getBooleanExtra("openRecordings", false) == true
+        setContent { AppRoot(openRecordings) }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("openRecordings", false)) {
+            setContent { AppRoot(openRecordings = true) }
+        }
     }
 }
 
 @Composable
-private fun AppRoot(vm: AppViewModel = viewModel()) {
+private fun AppRoot(openRecordings: Boolean, vm: AppViewModel = viewModel()) {
     val screen by vm.screen.collectAsStateWithLifecycle()
+    val profile by vm.profile.collectAsStateWithLifecycle()
     BackHandler(enabled = screen !is Screen.Playlists) { vm.back() }
+    LaunchedEffect(openRecordings) { if (openRecordings && screen != Screen.Recordings) vm.openRecordings() }
 
+    // Android 13+: kayıt bildirimi için izin
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(screen) {
+        if (screen == Screen.Recordings && Build.VERSION.SDK_INT >= 33) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    EkranTheme(accent = profile.accent, amoled = profile.amoled) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when (val s = screen) {
             Screen.Playlists -> PlaylistsScreen(vm)
@@ -42,6 +71,11 @@ private fun AppRoot(vm: AppViewModel = viewModel()) {
             Screen.Browse -> BrowseScreen(vm)
             Screen.Guide -> GuideScreen(vm)
             is Screen.Episodes -> EpisodesScreen(vm, s.series)
+            Screen.Profiles -> ProfilesScreen(vm)
+            Screen.Settings -> SettingsScreen(vm)
+            Screen.Recordings -> RecordingsScreen(vm)
         }
+        PaywallDialog(vm)
+    }
     }
 }

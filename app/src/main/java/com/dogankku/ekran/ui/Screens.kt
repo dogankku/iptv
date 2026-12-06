@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.AlertDialog
@@ -103,7 +104,10 @@ fun PlaylistsScreen(vm: AppViewModel) {
         topBar = {
             TopAppBar(
                 title = { Text("Listelerim") },
-                actions = { IconButton(onClick = vm::openAdd) { Icon(Icons.Default.Add, "Liste ekle") } },
+                actions = {
+                    IconButton(onClick = vm::openAdd) { Icon(Icons.Default.Add, "Liste ekle") }
+                    IconButton(onClick = vm::openSettings) { Icon(Icons.Default.Settings, "Ayarlar") }
+                },
             )
         },
     ) { pad ->
@@ -244,6 +248,7 @@ fun BrowseScreen(vm: AppViewModel) {
                     IconButton(onClick = { pinDialog = true }) {
                         Icon(if (adult) Icons.Default.LockOpen else Icons.Default.Lock, "Ebeveyn kilidi")
                     }
+                    IconButton(onClick = vm::openSettings) { Icon(Icons.Default.Settings, "Ayarlar") }
                 },
             )
         },
@@ -384,7 +389,7 @@ private fun ChannelCard(
             .scale(if (focused) 1.06f else 1f)
             .border(
                 width = if (focused || picked == true) 2.dp else 0.dp,
-                color = if (focused || picked == true) Accent else Color.Transparent,
+                color = if (focused || picked == true) MaterialTheme.colorScheme.primary else Color.Transparent,
                 shape = CardDefaults.shape,
             )
             .combinedClickableCompat(onClick = onClick, onLongClick = onLongClick, interaction = interaction),
@@ -402,12 +407,12 @@ private fun ChannelCard(
             )
             Row(Modifier.align(Alignment.TopEnd).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (hasCatchup) Icon(Icons.Default.History, "Geçmiş yayın", tint = Color.White, modifier = Modifier.size(16.dp))
-                if (favorite) Icon(Icons.Default.Star, "Favori", tint = Accent, modifier = Modifier.size(18.dp))
+                if (favorite) Icon(Icons.Default.Star, "Favori", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
             }
             if (picked != null) {
                 Icon(
                     Icons.Default.CheckCircle, null,
-                    tint = if (picked) Accent else Color.White.copy(alpha = 0.35f),
+                    tint = if (picked) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.35f),
                     modifier = Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp),
                 )
             }
@@ -416,7 +421,7 @@ private fun ChannelCard(
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = Accent,
+                color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
         }

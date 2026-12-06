@@ -14,11 +14,17 @@ import com.dogankku.ekran.data.EpgData
 import com.dogankku.ekran.data.Programme
 import com.dogankku.ekran.data.Content
 import com.dogankku.ekran.data.Playlist
+import com.dogankku.ekran.data.Premium
+import com.dogankku.ekran.data.PremiumFeature
+import com.dogankku.ekran.data.Profile
+import com.dogankku.ekran.data.Recording
 import com.dogankku.ekran.data.Section
 import com.dogankku.ekran.data.SourceType
 import com.dogankku.ekran.data.isAdult
 import com.dogankku.ekran.player.MultiViewActivity
 import com.dogankku.ekran.player.PlayerActivity
+import android.app.Activity
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,7 +38,18 @@ sealed interface Screen {
     data object Browse : Screen
     data object Guide : Screen
     data class Episodes(val series: Channel) : Screen
+    data object Profiles : Screen
+    data object Settings : Screen
+    data object Recordings : Screen
 }
+
+data class SyncState(
+    val email: String? = null,
+    val codeSentTo: String? = null,
+    val busy: Boolean = false,
+    val error: String? = null,
+    val lastSync: Long = 0,
+)
 
 const val GROUP_ALL = "__all"
 const val GROUP_FAV = "__fav"
@@ -57,6 +74,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = (app as App).store
     private val repo = (app as App).repository
+    private val premiumMgr = (app as App).premium
+    private val recStore = (app as App).recordings
+    private val syncClient = (app as App).sync
+
+    val premium: StateFlow<Boolean> = premiumMgr.active
+    val premiumPrice: StateFlow<String?> = premiumMgr.price
+
+    /** Gösterilecek Premium tanıtımı (null = kapalı). */
+    private val _paywall = MutableStateFlow<PremiumFeature?>(null)
+    val paywall: StateFlow<PremiumFeature?> = _paywall.asStateFlow()
+
+    private val _profiles = MutableStateFlow(store.profiles())
+    val profiles: StateFlow<List<Profile>> = _profiles.asStateFlow()
+    private val _profile = MutableStateFlow(store.currentProfile)
+    val profile: StateFlow<Profile> = _profile.asStateFlow()
+
+    private val _recordings = MutableStateFlow<List<Recording>>(emptyList())
+    val recordings: StateFlow<List<Recording>> = _recordings.asStateFlow()
+
+    private val _sync = MutableStateFlow(SyncState(email = syncClient.session?.email, lastSync = store.lastSyncAt))
+    val sync: StateFlow<SyncState> = _sync.asStateFlow()
+    val syncConfigured: Boolean get() = syncClient.configured
+    val syncSecrets: Boolean get() = store.syncSecrets
 
     private val _playlists = MutableStateFlow(store.playlists())
     val playlists: StateFlow<List<Playlist>> = _playlists.asStateFlow()
@@ -88,8 +128,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     init {
-        // Tek liste varsa doğrudan aç
-        _playlists.value.singleOrNull()?.let(::open)
+        if (_profiles.value.size > 1) push(Screen.Profiles)
+        else _playlists.value.singleOrNull()?.let(::open) // Tek liste varsa doğrudan aç
     }
 
     // ---------- Gezinme ----------
@@ -221,9 +261,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleMultiPick(ch: Channel) {
         val cur = _multi.value ?: return
+        val max = if (premium.value) 4 else Premium.FREE_MULTIVIEW
         _multi.value = when {
             cur.any { it.id == ch.id } -> cur.filterNot { it.id == ch.id }
-            cur.size >= 4 -> cur
+            cur.size >= max -> { if (!premium.value) _paywall.value = PremiumFeature.MULTIVIEW; cur }
             else -> cur + ch
         }
     }
@@ -294,4 +335,139 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun newId() = UUID.randomUUID().toString().take(8)
+
+    // =================== Premium ===================
+
+    /** Özellik Premium değilse tanıtımı açar ve false döner. */
+    fun requirePremium(f: PremiumFeature): Boolean {
+        if (premium.value) return true
+        _paywall.value = f
+        return false
+    }
+
+    fun showPaywall(f: PremiumFeature? = PremiumFeature.RECORDING) { _paywall.value = f }
+    fun dismissPaywall() { _paywall.value = null }
+
+    fun buy(activity: Activity): Boolean = premiumMgr.buy(activity)
+
+    // =================== Profiller ===================
+
+    fun openSettings() = push(Screen.Settings)
+    fun openProfiles() = push(Screen.Profiles)
+
+    fun selectProfile(p: Profile) {
+        store.currentProfileId = p.id
+        _profile.value = store.currentProfile
+        _showAdult.value = store.showAdult
+        current?.let { pl -> _browse.update { it.copy(favorites = store.favorites(pl.id), recent = store.recent(pl.id)) } }
+        // Profil seçiminden sonra kök ekrana dön
+        while (stack.size > 1 && stack.last() == Screen.Profiles) stack.removeLast()
+        _screen.value = stack.last()
+        if (_screen.value == Screen.Playlists) _playlists.value.singleOrNull()?.let(::open)
+    }
+
+    /** @return kaydedildiyse true; Premium gerekiyorsa tanıtımı açar. */
+    fun saveProfile(id: String?, name: String, accent: Int, amoled: Boolean, kids: Boolean): Boolean {
+        val isNew = id == null
+        if (isNew && !requirePremium(PremiumFeature.PROFILES)) return false
+        if ((accent != 0 || amoled) && !requirePremium(PremiumFeature.THEMES)) return false
+        val p = Profile(id ?: UUID.randomUUID().toString().take(8), name.ifBlank { "Profil" }, accent, amoled, kids)
+        store.saveProfile(p)
+        _profiles.value = store.profiles()
+        if (p.id == store.currentProfileId) {
+            _profile.value = p
+            _showAdult.value = store.showAdult
+        }
+        return true
+    }
+
+    fun deleteProfile(p: Profile) {
+        store.deleteProfile(p.id)
+        _profiles.value = store.profiles()
+        _profile.value = store.currentProfile
+        _showAdult.value = store.showAdult
+    }
+
+    // =================== Kayıtlar ===================
+
+    fun openRecordings() { refreshRecordings(); push(Screen.Recordings) }
+
+    fun refreshRecordings() { _recordings.value = recStore.all() }
+
+    /** Ekran açıkken kayıt durumunu tazeler. */
+    suspend fun watchRecordings() {
+        while (true) { refreshRecordings(); delay(3_000) }
+    }
+
+    val canScheduleExact: Boolean get() = recStore.canScheduleExact()
+
+    /** Programı kaydet: yayındaysa hemen başlar, ileri tarihliyse planlanır. */
+    fun record(ch: Channel, title: String, start: Long, end: Long): Boolean {
+        if (!requirePremium(PremiumFeature.RECORDING)) return false
+        recStore.schedule(ch, title, maxOf(start, System.currentTimeMillis()), end)
+        refreshRecordings()
+        return true
+    }
+
+    fun stopRecording(r: Recording) { recStore.stop(r.id); refreshRecordings() }
+    fun deleteRecording(r: Recording) { recStore.delete(r.id); refreshRecordings() }
+
+    fun playRecording(context: Context, r: Recording) {
+        val ch = Channel(
+            id = "rec:${r.id}", name = "${r.channelName} · ${r.title}", logo = null, group = "Kayıtlar",
+            streamUrl = android.net.Uri.fromFile(java.io.File(r.file)).toString(), section = Section.MOVIE,
+        )
+        PlaybackQueue.set(listOf(ch), 0)
+        context.startActivity(Intent(context, PlayerActivity::class.java))
+    }
+
+    // =================== Senkron ===================
+
+    fun syncSendCode(email: String) {
+        if (!requirePremium(PremiumFeature.SYNC)) return
+        if (!email.contains('@')) { _sync.update { it.copy(error = "Geçerli bir e-posta girin") }; return }
+        viewModelScope.launch {
+            _sync.update { it.copy(busy = true, error = null) }
+            runCatching { syncClient.sendCode(email) }
+                .onSuccess { _sync.update { it.copy(busy = false, codeSentTo = email.trim()) } }
+                .onFailure { e -> _sync.update { it.copy(busy = false, error = e.message) } }
+        }
+    }
+
+    fun syncVerify(code: String) {
+        val email = _sync.value.codeSentTo ?: return
+        viewModelScope.launch {
+            _sync.update { it.copy(busy = true, error = null) }
+            runCatching { syncClient.verify(email, code) }
+                .onSuccess {
+                    _sync.update { it.copy(busy = false, codeSentTo = null, email = syncClient.session?.email) }
+                    syncNow()
+                }
+                .onFailure { e -> _sync.update { it.copy(busy = false, error = e.message) } }
+        }
+    }
+
+    fun syncNow() {
+        if (!requirePremium(PremiumFeature.SYNC)) return
+        viewModelScope.launch {
+            _sync.update { it.copy(busy = true, error = null) }
+            runCatching { syncClient.syncNow() }
+                .onSuccess { t ->
+                    _sync.update { it.copy(busy = false, lastSync = t) }
+                    // Uzaktan gelen profil/liste/favorileri ekrana yansıt
+                    _profiles.value = store.profiles()
+                    _profile.value = store.currentProfile
+                    _playlists.value = store.playlists()
+                    current?.let { pl -> _browse.update { it.copy(favorites = store.favorites(pl.id), recent = store.recent(pl.id)) } }
+                }
+                .onFailure { e -> _sync.update { it.copy(busy = false, error = e.message) } }
+        }
+    }
+
+    fun syncSignOut() {
+        syncClient.signOut()
+        _sync.value = SyncState(lastSync = store.lastSyncAt)
+    }
+
+    fun setSyncSecrets(v: Boolean) { store.syncSecrets = v }
 }

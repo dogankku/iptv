@@ -116,6 +116,7 @@ class PlayerActivity : ComponentActivity() {
                     .apply { setMargins(48, 48, 48, 48) },
             )
         }
+        setupRecordButton(root)
         setupCast(root)
         setContentView(root)
 
@@ -212,6 +213,50 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         return playerView.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+    }
+
+    // ---------------- Kayıt (Premium) ----------------
+
+    private lateinit var recButton: TextView
+
+    private fun setupRecordButton(root: FrameLayout) {
+        recButton = TextView(this).apply {
+            text = "● KAYDET"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding(28, 16, 28, 16)
+            setBackgroundColor(0xB0000000.toInt())
+            isFocusable = true
+            setOnClickListener { recordCurrent() }
+        }
+        val leanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        root.addView(
+            recButton,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END)
+                .apply { setMargins(48, 48, if (leanback) 48 else 200, 48) },
+        )
+        // Kontrollerle birlikte görünüp kaybolsun
+        playerView.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
+            recButton.visibility = if (isLive) v else View.GONE
+        })
+        recButton.visibility = View.GONE
+    }
+
+    /** Şu anki programı (EPG yoksa 60 dk) kaydeder. */
+    private fun recordCurrent() {
+        val app = application as App
+        if (!app.premium.active.value) {
+            Toast.makeText(this, "Kayıt Premium özelliğidir (Ayarlar › Premium)", Toast.LENGTH_LONG).show()
+            return
+        }
+        val ch = PlaybackQueue.current ?: return
+        val now = System.currentTimeMillis()
+        val prog = PlaybackQueue.epg.now(ch, now)
+        val end = prog?.stop?.takeIf { it > now + 60_000 } ?: (now + 60 * 60_000L)
+        app.recordings.schedule(ch, prog?.title ?: "Canlı kayıt", now, end)
+        Toast.makeText(
+            this, "Kayıt başladı · ${hhmm.format(Date(end))}'e kadar (Ayarlar › Kayıtlarım)", Toast.LENGTH_LONG,
+        ).show()
     }
 
     // ---------------- Chromecast ----------------

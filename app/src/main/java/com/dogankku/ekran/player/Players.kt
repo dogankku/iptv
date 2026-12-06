@@ -6,6 +6,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -20,7 +21,8 @@ object Players {
     /** @param maxHeight çoklu ekranda bant genişliği için çözünürlük sınırı (HLS varyantlarında). */
     fun build(context: Context, maxHeight: Int? = null): ExoPlayer {
         val app = context.applicationContext as App
-        val dataSource = OkHttpDataSource.Factory(app.repository.http)
+        // http(s) OkHttp ile; file:// (kayıtlar) ve content:// yerel kaynaktan
+        val dataSource = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(app.repository.http))
         val selector = DefaultTrackSelector(context).apply {
             if (maxHeight != null) {
                 setParameters(buildUponParameters().setMaxVideoSize(maxHeight * 16 / 9, maxHeight))
