@@ -248,7 +248,7 @@ class PlayerActivity : ComponentActivity() {
                     val local = exo ?: return
                     val pos = this@apply.currentPosition
                     playerView.player = local
-                    playerView.controllerShowTimeoutMs = PlayerView.DEFAULT_SHOW_TIMEOUT_MS
+                    playerView.controllerShowTimeoutMs = 5_000
                     PlaybackQueue.current?.let { ch ->
                         local.setMediaItem(Players.mediaItem(ch))
                         if (ch.section != Section.LIVE && pos > 0) local.seekTo(pos)
