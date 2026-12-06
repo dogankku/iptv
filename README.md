@@ -26,13 +26,26 @@ Uygulama hiçbir kanal, liste veya içerik barındırmaz; kullanıcı kendi sağ
 | Yetişkin kategorileri varsayılan gizli + PIN | `Models.kt` → `ADULT_REGEX` |
 | Android TV başlatıcısı + banner | `AndroidManifest.xml` |
 
-## Sıradaki adımlar
+## Sürüm 2 (0.2.0)
 
-1. **EPG (yayın akışı):** XMLTV indir/ayrıştır, `tvgId` ile eşle; kanal kartında "şimdi / sırada".
-2. **Android TV odak cilası:** odaklanan kartı büyütme/çerçeve, sol menü düzeni.
-3. **Büyük listeler:** yüklenen içeriği Room veritabanına önbellekleme (açılışta anında gösterim).
-4. **Şifre güvenliği:** Xtream şifresini Android Keystore ile şifreleme.
-5. Sürüm 2: TV rehberi ızgarası, catch-up, çoklu ekran, Chromecast, kayıt, Supabase senkronu.
+| Özellik | Dosya |
+|---|---|
+| EPG: XMLTV (gzip), 12 saat önbellek; liste başlığındaki `url-tvg` veya elle girilen adres; Xtream `xmltv.php` | `data/Epg.kt`, `Repository.loadEpg` |
+| Kanal kartında şimdi yayında + ilerleme çubuğu; oynatıcıda şimdi/sırada | `ui/Screens.kt`, `PlayerActivity.showOsd` |
+| Zaman çizelgeli TV rehberi | `ui/GuideScreen.kt` |
+| Geçmiş yayın: Xtream timeshift, M3U `catchup` (default/append/shift/flussonic) | `data/Catchup.kt` |
+| Çoklu ekran (2–4 kanal, ses seçili pencereden) | `player/MultiViewActivity.kt` |
+| Kumandadan numara ile kanal, INFO tuşu, odak vurgusu | `PlayerActivity`, `Screens.kt` |
+| Chromecast (varsayılan medya alıcısı; Xtream canlıda .ts → .m3u8) | `PlayerActivity.setupCast` |
+| Birim testleri (CI'da çalışır) | `app/src/test/…/ParsersTest.kt` |
+
+## Sıradaki adımlar (Premium)
+
+1. Kayıt ve zamanlı kayıt
+2. Temalar, birden fazla profil
+3. Supabase ile favori/ayar senkronu
+4. Reklamsız sürüm / tek seferlik satın alma (Play Billing)
+5. Büyük listeler için Room önbelleği, şifrelerin Keystore ile saklanması
 
 ## Derleme
 
