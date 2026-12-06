@@ -39,13 +39,32 @@ Uygulama hiçbir kanal, liste veya içerik barındırmaz; kullanıcı kendi sağ
 | Chromecast (varsayılan medya alıcısı; Xtream canlıda .ts → .m3u8) | `PlayerActivity.setupCast` |
 | Birim testleri (CI'da çalışır) | `app/src/test/…/ParsersTest.kt` |
 
-## Sıradaki adımlar (Premium)
+## Sürüm 3 — Premium (0.3.0)
 
-1. Kayıt ve zamanlı kayıt
-2. Temalar, birden fazla profil
-3. Supabase ile favori/ayar senkronu
-4. Reklamsız sürüm / tek seferlik satın alma (Play Billing)
-5. Büyük listeler için Room önbelleği, şifrelerin Keystore ile saklanması
+Premium, Google Play'de **tek seferlik** satın alma ile açılır. Debug derlemelerde her zaman açıktır.
+
+| Özellik | Dosya |
+|---|---|
+| Satın alma + kilit (`premium_lifetime`) | `data/Premium.kt`, `ui/PremiumScreens.kt` → `PaywallDialog` |
+| Profiller (ayrı favori/son izlenen), çocuk profili | `data/AppStore.kt`, `ProfilesScreen` |
+| Temalar: 6 vurgu rengi + saf siyah (OLED) | `ui/Theme.kt` |
+| Canlı kayıt (oynatıcıdaki ● KAYDET) ve rehberden planlı kayıt | `data/Recordings.kt`, `data/HlsRecorder.kt`, `player/RecordingService.kt` |
+| Senkron: e-posta kodu ile giriş, profiller/listeler/favoriler | `data/SyncClient.kt`, `supabase/migrations/001_ekran_sync.sql` |
+| Xtream şifreleri Android Keystore ile şifreli | `data/SecretCrypto.kt` |
+| Ücretsiz sürümde çoklu ekran 2 kanal, Premium'da 4 | `MultiViewActivity` |
+
+### Yayına almadan önce
+
+1. **Play Console:** Para kazanma › Uygulama içi ürünler › `premium_lifetime` (tek seferlik) oluştur ve etkinleştir.
+2. **Supabase:** `supabase/migrations/001_ekran_sync.sql` dosyasını çalıştır. Authentication › Email Templates › "Magic Link" şablonuna `{{ .Token }}` ekle (uygulama 6 haneli kodla giriş yapar).
+3. **Senkron adresi:** GitHub › Settings › Secrets and variables › Actions altında `SUPABASE_URL` ve `SUPABASE_KEY` (yayınlanabilir anahtar) ekle; yerelde `gradle.properties` içine yazılabilir. Boş bırakılırsa senkron bölümü "yapılandırılmadı" der.
+4. Kayıt için Android 12+ cihazlarda "Alarmlar ve hatırlatıcılar" izni (Kayıtlarım ekranından verilir).
+
+## Sıradaki adımlar
+
+1. Büyük listeler için Room önbelleği (açılışta anında gösterim)
+2. Kayıtlar için depolama kotası ve otomatik silme
+3. Android TV için Leanback tarzı ana ekran satırları
 
 ## Derleme
 
