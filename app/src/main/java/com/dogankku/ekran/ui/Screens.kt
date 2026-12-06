@@ -5,6 +5,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +34,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.ViewTimeline
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -40,6 +48,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,6 +56,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -66,6 +76,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -75,7 +87,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.dogankku.ekran.data.Catchup
 import com.dogankku.ekran.data.Channel
+import com.dogankku.ekran.data.EpgData
 import com.dogankku.ekran.data.Section
 import com.dogankku.ekran.data.SourceType
 
@@ -132,9 +146,10 @@ fun AddPlaylistScreen(vm: AppViewModel) {
     var server by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
+    var epg by remember { mutableStateOf("") }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
-        if (uri != null) vm.addM3uFile(name, uri)
+        if (uri != null) vm.addM3uFile(name, uri, epg)
     }
 
     Scaffold(
@@ -162,7 +177,7 @@ fun AddPlaylistScreen(vm: AppViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { vm.addM3uUrl(name, url) }, enabled = !state.busy) { Text("Ekle") }
+                    Button(onClick = { vm.addM3uUrl(name, url, epg) }, enabled = !state.busy) { Text("Ekle") }
                     OutlinedButton(onClick = { picker.launch("*/*") }, enabled = !state.busy) { Text("Dosyadan seç") }
                 }
             } else {
@@ -178,8 +193,15 @@ fun AddPlaylistScreen(vm: AppViewModel) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Button(onClick = { vm.addXtream(name, server, user, pass) }, enabled = !state.busy) { Text("Bağlan ve ekle") }
+                Button(onClick = { vm.addXtream(name, server, user, pass, epg) }, enabled = !state.busy) { Text("Bağlan ve ekle") }
             }
+
+            OutlinedTextField(
+                epg, { epg = it }, label = { Text("EPG (XMLTV) adresi — isteğe bağlı") }, singleLine = true,
+                supportingText = { Text("Boş bırakırsanız listenin kendi yayın akışı kullanılır.") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             if (state.busy) CircularProgressIndicator()
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -194,6 +216,8 @@ fun AddPlaylistScreen(vm: AppViewModel) {
 fun BrowseScreen(vm: AppViewModel) {
     val state by vm.browse.collectAsStateWithLifecycle()
     val adult by vm.showAdult.collectAsStateWithLifecycle()
+    val epg by vm.epg.collectAsStateWithLifecycle()
+    val multi by vm.multi.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var pinDialog by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
@@ -209,6 +233,12 @@ fun BrowseScreen(vm: AppViewModel) {
                 title = { Text(vm.current?.name ?: "") },
                 navigationIcon = { IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri") } },
                 actions = {
+                    if (state.section == Section.LIVE) {
+                        IconButton(onClick = vm::openGuide) { Icon(Icons.Default.ViewTimeline, "TV rehberi") }
+                        IconButton(onClick = vm::toggleMultiMode) {
+                            Icon(if (multi != null) Icons.Default.Close else Icons.Default.GridView, "Çoklu ekran")
+                        }
+                    }
                     IconButton(onClick = { searchOpen = !searchOpen }) { Icon(Icons.Default.Search, "Ara") }
                     IconButton(onClick = { vm.load(force = true) }) { Icon(Icons.Default.Refresh, "Yenile") }
                     IconButton(onClick = { pinDialog = true }) {
@@ -216,6 +246,20 @@ fun BrowseScreen(vm: AppViewModel) {
                     }
                 },
             )
+        },
+        bottomBar = {
+            val picks = multi
+            if (picks != null && state.section == Section.LIVE) {
+                BottomAppBar {
+                    Text(
+                        "Çoklu ekran: ${picks.size}/4 kanal seçildi",
+                        modifier = Modifier.weight(1f).padding(horizontal = 16.dp),
+                    )
+                    Button(onClick = { vm.startMulti(context) }, enabled = picks.isNotEmpty(), modifier = Modifier.padding(end = 12.dp)) {
+                        Text("İzle")
+                    }
+                }
+            }
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
@@ -264,7 +308,12 @@ fun BrowseScreen(vm: AppViewModel) {
                     items = items,
                     section = state.section,
                     favorites = state.favorites,
-                    onClick = { i -> vm.play(context, items, i) },
+                    epg = epg,
+                    picked = multi?.mapTo(HashSet()) { it.id },
+                    onClick = { i ->
+                        if (multi != null && state.section == Section.LIVE) vm.toggleMultiPick(items[i])
+                        else vm.play(context, items, i)
+                    },
                     onLongClick = { ch -> vm.toggleFavorite(ch) },
                 )
             }
@@ -285,10 +334,14 @@ private fun ChannelGrid(
     items: List<Channel>,
     section: Section,
     favorites: Set<String>,
+    epg: EpgData,
+    picked: Set<String>?,
     onClick: (Int) -> Unit,
     onLongClick: (Channel) -> Unit,
 ) {
     val poster = section != Section.LIVE
+    // Şimdi-yayında bilgisinin dakikada bir yenilenmesi için
+    val minute by produceMinuteTicker()
     LazyVerticalGrid(
         columns = GridCells.Adaptive(if (poster) 120.dp else 150.dp),
         contentPadding = PaddingValues(12.dp),
@@ -297,16 +350,44 @@ private fun ChannelGrid(
         modifier = Modifier.fillMaxSize(),
     ) {
         itemsIndexed(items, key = { _, ch -> ch.id }) { i, ch ->
-            ChannelCard(ch, poster, ch.id in favorites, onClick = { onClick(i) }, onLongClick = { onLongClick(ch) })
+            val nowProg = if (poster || epg.isEmpty) null else remember(ch.id, epg, minute) { epg.now(ch) }
+            ChannelCard(
+                ch, poster, ch.id in favorites,
+                nowTitle = nowProg?.title,
+                progress = nowProg?.progress(),
+                hasCatchup = !poster && Catchup.days(ch) > 0,
+                picked = picked?.contains(ch.id),
+                onClick = { onClick(i) },
+                onLongClick = { onLongClick(ch) },
+            )
         }
     }
 }
 
 @Composable
-private fun ChannelCard(ch: Channel, poster: Boolean, favorite: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun ChannelCard(
+    ch: Channel,
+    poster: Boolean,
+    favorite: Boolean,
+    nowTitle: String?,
+    progress: Float?,
+    hasCatchup: Boolean,
+    picked: Boolean?,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.combinedClickableCompat(onClick = onClick, onLongClick = onLongClick),
+        modifier = Modifier
+            .scale(if (focused) 1.06f else 1f)
+            .border(
+                width = if (focused || picked == true) 2.dp else 0.dp,
+                color = if (focused || picked == true) Accent else Color.Transparent,
+                shape = CardDefaults.shape,
+            )
+            .combinedClickableCompat(onClick = onClick, onLongClick = onLongClick, interaction = interaction),
     ) {
         Box {
             AsyncImage(
@@ -319,12 +400,25 @@ private fun ChannelCard(ch: Channel, poster: Boolean, favorite: Boolean, onClick
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(if (poster) 0.dp else 12.dp),
             )
-            if (favorite) {
+            Row(Modifier.align(Alignment.TopEnd).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (hasCatchup) Icon(Icons.Default.History, "Geçmiş yayın", tint = Color.White, modifier = Modifier.size(16.dp))
+                if (favorite) Icon(Icons.Default.Star, "Favori", tint = Accent, modifier = Modifier.size(18.dp))
+            }
+            if (picked != null) {
                 Icon(
-                    Icons.Default.Star, "Favori", tint = Accent,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp),
+                    Icons.Default.CheckCircle, null,
+                    tint = if (picked) Accent else Color.White.copy(alpha = 0.35f),
+                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp),
                 )
             }
+        }
+        if (progress != null) {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = Accent,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            )
         }
         Text(
             ch.name,
@@ -332,8 +426,18 @@ private fun ChannelCard(ch: Channel, poster: Boolean, favorite: Boolean, onClick
             fontWeight = FontWeight.Medium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(8.dp),
+            modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = if (nowTitle != null) 0.dp else 8.dp),
         )
+        if (nowTitle != null) {
+            Text(
+                nowTitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp, top = 2.dp),
+            )
+        }
     }
 }
 
@@ -430,5 +534,22 @@ private fun PinDialog(title: String, onDismiss: () -> Unit, onConfirm: (String) 
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-private fun Modifier.combinedClickableCompat(onClick: () -> Unit, onLongClick: (() -> Unit)? = null): Modifier =
-    this.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+internal fun Modifier.combinedClickableCompat(
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    interaction: MutableInteractionSource? = null,
+): Modifier = this.combinedClickable(
+    interactionSource = interaction,
+    indication = androidx.compose.material3.ripple(),
+    onClick = onClick,
+    onLongClick = onLongClick,
+)
+
+/** Her dakika artan sayaç: "şimdi yayında" bilgilerinin tazelenmesi için. */
+@Composable
+internal fun produceMinuteTicker() = androidx.compose.runtime.produceState(System.currentTimeMillis() / 60_000) {
+    while (true) {
+        kotlinx.coroutines.delay(60_000 - System.currentTimeMillis() % 60_000)
+        value = System.currentTimeMillis() / 60_000
+    }
+}

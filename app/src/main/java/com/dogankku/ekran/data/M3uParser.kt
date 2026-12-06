@@ -16,11 +16,19 @@ object M3uParser {
 
         var info: String? = null
         var groupOverride: String? = null
+        var epgUrl: String? = null
+        var headerCatchup: Map<String, String> = emptyMap()
 
         for (raw in lines) {
             val line = raw.trim()
             when {
                 line.isEmpty() -> Unit
+                line.startsWith("#EXTM3U", ignoreCase = true) -> {
+                    val h = attrRegex.findAll(line).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+                    // Birden fazla adres virgülle verilebilir: ilkini al
+                    epgUrl = (h["url-tvg"] ?: h["x-tvg-url"])?.split(',')?.firstOrNull()?.trim()?.ifBlank { null }
+                    headerCatchup = h.filterKeys { it.startsWith("catchup") }
+                }
                 line.startsWith("#EXTINF", ignoreCase = true) -> info = line
                 line.startsWith("#EXTGRP:", ignoreCase = true) -> groupOverride = line.substringAfter(':').trim()
                 line.startsWith("#") -> Unit
@@ -50,6 +58,11 @@ object M3uParser {
                         streamUrl = line,
                         section = section,
                         tvgId = attrs["tvg-id"]?.takeIf { it.isNotBlank() },
+                        catchupDays = (attrs["catchup-days"] ?: attrs["timeshift"] ?: attrs["tvg-rec"]
+                            ?: headerCatchup["catchup-days"])?.toIntOrNull() ?: 0,
+                        catchupType = (attrs["catchup"] ?: attrs["catchup-type"] ?: headerCatchup["catchup"])
+                            ?.lowercase()?.ifBlank { null },
+                        catchupSource = (attrs["catchup-source"] ?: headerCatchup["catchup-source"])?.ifBlank { null },
                     )
                     when (section) {
                         Section.LIVE -> live += ch
@@ -61,7 +74,7 @@ object M3uParser {
                 }
             }
         }
-        return Content(mapOf(Section.LIVE to live, Section.MOVIE to movies, Section.SERIES to series))
+        return Content(mapOf(Section.LIVE to live, Section.MOVIE to movies, Section.SERIES to series), epgUrl)
     }
 
     /** Başlık, son tırnaktan sonraki ilk virgülden sonra gelir (başlıkta virgül olabilir). */

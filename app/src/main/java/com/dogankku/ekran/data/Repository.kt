@@ -49,10 +49,54 @@ class Repository(private val context: Context) {
 
     private suspend fun loadXtream(p: Playlist): Content = coroutineScope {
         val client = XtreamClient(http, p)
-        val live = async(Dispatchers.IO) { client.live() }
+        val tz = client.serverTimezone()
+        val live = async(Dispatchers.IO) { client.live(tz) }
         val movies = async(Dispatchers.IO) { client.movies() }
         val series = async(Dispatchers.IO) { client.series() }
-        Content(mapOf(Section.LIVE to live.await(), Section.MOVIE to movies.await(), Section.SERIES to series.await()))
+        Content(
+            mapOf(Section.LIVE to live.await(), Section.MOVIE to movies.await(), Section.SERIES to series.await()),
+            epgUrl = client.epgUrl,
+        )
+    }
+
+    // ---------------- EPG ----------------
+
+    private val epgCache = HashMap<String, EpgData>()
+
+    fun cachedEpg(playlistId: String): EpgData? = epgCache[playlistId]
+
+    /**
+     * XMLTV'yi indirir (12 saat önbellek), yalnızca listedeki kanallar ve
+     * [catch-up günleri geriye, 3 gün ileriye] aralığı için ayrıştırır.
+     */
+    suspend fun loadEpg(p: Playlist, content: Content, force: Boolean = false): EpgData = withContext(Dispatchers.IO) {
+        if (!force) epgCache[p.id]?.let { return@withContext it }
+        val url = p.epgUrl.ifBlank { null } ?: content.epgUrl ?: return@withContext EpgData.EMPTY
+        val live = content[Section.LIVE]
+        if (live.isEmpty()) return@withContext EpgData.EMPTY
+
+        val file = File(context.cacheDir, "epg/${p.id}.xml").apply { parentFile?.mkdirs() }
+        val stale = !file.exists() || file.length() == 0L ||
+            System.currentTimeMillis() - file.lastModified() > 12 * 3_600_000L
+        if (force || stale) {
+            val tmp = File(file.path + ".part")
+            http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                if (!r.isSuccessful) throw IOException("EPG indirilemedi: HTTP ${r.code}")
+                val body = r.body ?: throw IOException("Boş EPG")
+                tmp.outputStream().use { out -> body.byteStream().copyTo(out) }
+            }
+            tmp.renameTo(file)
+        }
+
+        val ids = live.mapNotNullTo(HashSet()) { it.tvgId }
+        val names = live.flatMapTo(HashSet()) { listOfNotNull(it.tvgId, it.name).map(EpgData::normalize) }
+        val now = System.currentTimeMillis()
+        val back = (live.maxOf { Catchup.days(it) }).coerceIn(1, 7)
+        val epg = file.inputStream().use {
+            XmltvParser.parse(it, ids, names, from = now - back * 86_400_000L, to = now + 3 * 86_400_000L)
+        }
+        epgCache[p.id] = epg
+        epg
     }
 
     suspend fun episodes(p: Playlist, series: Channel): List<Channel> = withContext(Dispatchers.IO) {
@@ -74,6 +118,8 @@ class Repository(private val context: Context) {
 
     fun forget(playlistId: String) {
         cache.remove(playlistId)
+        epgCache.remove(playlistId)
+        File(context.cacheDir, "epg/$playlistId.xml").delete()
         File(context.filesDir, "playlists/$playlistId.m3u").delete()
     }
 

@@ -36,6 +36,14 @@ class XtreamClient(private val http: OkHttpClient, playlist: Playlist) {
         return json.optJSONObject("user_info")?.optInt("auth", 0) == 1
     }
 
+    /** Sunucu saat dilimi (catch-up adresleri sunucu saatiyle yazılır). */
+    fun serverTimezone(): String? = runCatching {
+        JSONObject(api(null)).optJSONObject("server_info")?.optString("timezone")?.ifBlank { null }
+    }.getOrNull()
+
+    /** Xtream panelinin XMLTV adresi. */
+    val epgUrl: String get() = "$base/xmltv.php?username=$user&password=$pass"
+
     private fun categories(action: String): Map<String, String> {
         val arr = runCatching { JSONArray(api(action)) }.getOrElse { return emptyMap() }
         return buildMap {
@@ -56,7 +64,7 @@ class XtreamClient(private val http: OkHttpClient, playlist: Playlist) {
         return out
     }
 
-    fun live(): List<Channel> {
+    fun live(timezone: String? = null): List<Channel> {
         val cats = categories("get_live_categories")
         return list("get_live_streams") { o ->
             val id = o.optString("stream_id").ifEmpty { return@list null }
@@ -68,6 +76,11 @@ class XtreamClient(private val http: OkHttpClient, playlist: Playlist) {
                 streamUrl = "$base/live/$user/$pass/$id.ts",
                 section = Section.LIVE,
                 tvgId = o.optString("epg_channel_id").ifBlank { null },
+                catchupDays = if (o.optInt("tv_archive", 0) == 1) o.optInt("tv_archive_duration", 0) else 0,
+                catchupType = "default",
+                // Xtream timeshift: /timeshift/kullanıcı/şifre/süre(dk)/YYYY-MM-DD:HH-MM/id.ts
+                catchupSource = "$base/timeshift/$user/$pass/{duration:60}/{Y}-{m}-{d}:{H}-{M}/$id.ts",
+                catchupTz = timezone,
             )
         }
     }

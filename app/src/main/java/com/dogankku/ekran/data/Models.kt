@@ -17,6 +17,8 @@ data class Playlist(
     val url: String,
     val username: String = "",
     val password: String = "",
+    /** İsteğe bağlı XMLTV adresi. Boşsa listenin kendi EPG adresi kullanılır. */
+    val epgUrl: String = "",
 )
 
 /**
@@ -32,11 +34,23 @@ data class Channel(
     val section: Section,
     val tvgId: String? = null,
     val seriesId: String? = null,
+    /** Geçmiş yayın (catch-up) desteği: kaç gün geriye gidilebilir (0 = yok). */
+    val catchupDays: Int = 0,
+    /** default | append | shift | flussonic */
+    val catchupType: String? = null,
+    /** Yer tutuculu catch-up adresi şablonu (bkz. Catchup.kt). */
+    val catchupSource: String? = null,
+    /** Catch-up zamanlarının yazılacağı saat dilimi (Xtream sunucu saati). */
+    val catchupTz: String? = null,
 ) {
     val isSeriesCard: Boolean get() = seriesId != null && streamUrl.isEmpty()
 }
 
-data class Content(val items: Map<Section, List<Channel>>) {
+data class Content(
+    val items: Map<Section, List<Channel>>,
+    /** Listenin bildirdiği EPG adresi (M3U url-tvg / Xtream xmltv.php). */
+    val epgUrl: String? = null,
+) {
     operator fun get(section: Section): List<Channel> = items[section].orEmpty()
 }
 

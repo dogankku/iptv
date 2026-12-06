@@ -24,6 +24,7 @@ class AppStore(context: Context) {
                 url = o.getString("url"),
                 username = o.optString("username"),
                 password = o.optString("password"),
+                epgUrl = o.optString("epgUrl"),
             )
         }
     }
@@ -36,6 +37,7 @@ class AppStore(context: Context) {
                 JSONObject()
                     .put("id", it.id).put("name", it.name).put("type", it.type.name)
                     .put("url", it.url).put("username", it.username).put("password", it.password)
+                    .put("epgUrl", it.epgUrl)
             )
         }
         prefs.edit().putString("playlists", arr.toString()).apply()

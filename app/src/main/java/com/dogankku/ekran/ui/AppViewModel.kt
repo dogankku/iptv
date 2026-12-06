@@ -8,12 +8,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dogankku.ekran.App
 import com.dogankku.ekran.PlaybackQueue
+import com.dogankku.ekran.data.Catchup
 import com.dogankku.ekran.data.Channel
+import com.dogankku.ekran.data.EpgData
+import com.dogankku.ekran.data.Programme
 import com.dogankku.ekran.data.Content
 import com.dogankku.ekran.data.Playlist
 import com.dogankku.ekran.data.Section
 import com.dogankku.ekran.data.SourceType
 import com.dogankku.ekran.data.isAdult
+import com.dogankku.ekran.player.MultiViewActivity
 import com.dogankku.ekran.player.PlayerActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +30,7 @@ sealed interface Screen {
     data object Playlists : Screen
     data object AddPlaylist : Screen
     data object Browse : Screen
+    data object Guide : Screen
     data class Episodes(val series: Channel) : Screen
 }
 
@@ -69,6 +74,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _add = MutableStateFlow(AddState())
     val add: StateFlow<AddState> = _add.asStateFlow()
 
+    private val _epg = MutableStateFlow(EpgData.EMPTY)
+    val epg: StateFlow<EpgData> = _epg.asStateFlow()
+
+    /** Çoklu ekran için seçilen canlı kanallar (en fazla 4). */
+    private val _multi = MutableStateFlow<List<Channel>?>(null)
+    val multi: StateFlow<List<Channel>?> = _multi.asStateFlow()
+
     private val _showAdult = MutableStateFlow(store.showAdult)
     val showAdult: StateFlow<Boolean> = _showAdult.asStateFlow()
 
@@ -95,6 +107,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun open(p: Playlist) {
         current = p
         _browse.value = BrowseState()
+        _epg.value = repo.cachedEpg(p.id) ?: EpgData.EMPTY
+        _multi.value = null
         push(Screen.Browse)
         load(force = false)
     }
@@ -108,10 +122,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _browse.update {
                         it.copy(loading = false, content = c, favorites = store.favorites(p.id), recent = store.recent(p.id))
                     }
+                    loadEpg(p, c, force)
                 }
                 .onFailure { e -> _browse.update { it.copy(loading = false, error = e.message ?: "Bilinmeyen hata") } }
         }
     }
+
+    private fun loadEpg(p: Playlist, c: Content, force: Boolean) {
+        viewModelScope.launch {
+            // EPG hatası listeyi engellemesin: sessizce boş kalır
+            runCatching { repo.loadEpg(p, c, force) }.onSuccess { if (current?.id == p.id) _epg.value = it }
+        }
+    }
+
+    fun openGuide() = push(Screen.Guide)
 
     // ---------- Filtreler ----------
     fun setSection(s: Section) = _browse.update { it.copy(section = s, group = GROUP_ALL, query = "") }
@@ -155,6 +179,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         store.pushRecent(p.id, ch.id)
         _browse.update { it.copy(recent = store.recent(p.id)) }
         PlaybackQueue.set(list, index)
+        PlaybackQueue.epg = _epg.value
         context.startActivity(Intent(context, PlayerActivity::class.java))
     }
 
@@ -169,27 +194,68 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---------- Liste ekleme / silme ----------
-    fun addM3uUrl(name: String, url: String) {
-        if (url.isBlank()) { _add.value = AddState(error = "Liste adresi gerekli"); return }
-        finishAdd(Playlist(newId(), name.ifBlank { "M3U Listem" }, SourceType.M3U, url.trim()))
+    /** Rehberden programa tıklama: yayındaysa canlı, geçmişteyse catch-up. */
+    fun playProgramme(context: Context, list: List<Channel>, index: Int, prog: Programme): Boolean {
+        val ch = list.getOrNull(index) ?: return false
+        val now = System.currentTimeMillis()
+        return when {
+            prog.isLive(now) -> { play(context, list, index); true }
+            prog.stop <= now && Catchup.isAvailable(ch, prog.start, now) -> {
+                val url = Catchup.url(ch, prog.start, prog.stop, now) ?: return false
+                val replay = ch.copy(
+                    id = "catchup:${ch.id}:${prog.start}",
+                    name = "${ch.name} · ${prog.title}",
+                    streamUrl = url,
+                    section = Section.MOVIE, // ileri/geri sarılabilsin
+                )
+                PlaybackQueue.set(listOf(replay), 0)
+                context.startActivity(Intent(context, PlayerActivity::class.java))
+                true
+            }
+            else -> false
+        }
     }
 
-    fun addM3uFile(name: String, uri: Uri) {
+    // ---------- Çoklu ekran ----------
+    fun toggleMultiMode() { _multi.value = if (_multi.value == null) emptyList() else null }
+
+    fun toggleMultiPick(ch: Channel) {
+        val cur = _multi.value ?: return
+        _multi.value = when {
+            cur.any { it.id == ch.id } -> cur.filterNot { it.id == ch.id }
+            cur.size >= 4 -> cur
+            else -> cur + ch
+        }
+    }
+
+    fun startMulti(context: Context) {
+        val picks = _multi.value?.takeIf { it.isNotEmpty() } ?: return
+        MultiViewActivity.channels = picks
+        _multi.value = null
+        context.startActivity(Intent(context, MultiViewActivity::class.java))
+    }
+
+    // ---------- Liste ekleme / silme ----------
+    fun addM3uUrl(name: String, url: String, epgUrl: String = "") {
+        if (url.isBlank()) { _add.value = AddState(error = "Liste adresi gerekli"); return }
+        finishAdd(Playlist(newId(), name.ifBlank { "M3U Listem" }, SourceType.M3U, url.trim(), epgUrl = epgUrl.trim()))
+    }
+
+    fun addM3uFile(name: String, uri: Uri, epgUrl: String = "") {
         viewModelScope.launch {
             _add.value = AddState(busy = true)
             val id = newId()
             runCatching { repo.importM3uFile(uri, id) }
-                .onSuccess { path -> finishAdd(Playlist(id, name.ifBlank { "M3U Dosyam" }, SourceType.M3U, path)) }
+                .onSuccess { path -> finishAdd(Playlist(id, name.ifBlank { "M3U Dosyam" }, SourceType.M3U, path, epgUrl = epgUrl.trim())) }
                 .onFailure { _add.value = AddState(error = it.message ?: "Dosya okunamadı") }
         }
     }
 
-    fun addXtream(name: String, server: String, user: String, pass: String) {
+    fun addXtream(name: String, server: String, user: String, pass: String, epgUrl: String = "") {
         if (server.isBlank() || user.isBlank() || pass.isBlank()) {
             _add.value = AddState(error = "Sunucu, kullanıcı adı ve şifre gerekli"); return
         }
-        val p = Playlist(newId(), name.ifBlank { "Xtream" }, SourceType.XTREAM, server.trim(), user.trim(), pass.trim())
+        val p = Playlist(newId(), name.ifBlank { "Xtream" }, SourceType.XTREAM, server.trim(), user.trim(), pass.trim(), epgUrl.trim())
         viewModelScope.launch {
             _add.value = AddState(busy = true)
             runCatching { repo.checkXtream(p) }

@@ -18,6 +18,7 @@ import com.dogankku.ekran.ui.AppViewModel
 import com.dogankku.ekran.ui.BrowseScreen
 import com.dogankku.ekran.ui.EkranTheme
 import com.dogankku.ekran.ui.EpisodesScreen
+import com.dogankku.ekran.ui.GuideScreen
 import com.dogankku.ekran.ui.PlaylistsScreen
 import com.dogankku.ekran.ui.Screen
 
@@ -39,6 +40,7 @@ private fun AppRoot(vm: AppViewModel = viewModel()) {
             Screen.Playlists -> PlaylistsScreen(vm)
             Screen.AddPlaylist -> AddPlaylistScreen(vm)
             Screen.Browse -> BrowseScreen(vm)
+            Screen.Guide -> GuideScreen(vm)
             is Screen.Episodes -> EpisodesScreen(vm, s.series)
         }
     }
