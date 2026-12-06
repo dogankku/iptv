@@ -51,7 +51,7 @@ data class AddState(val busy: Boolean = false, val error: String? = null)
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = (app as App).store
-    private val repo = app.repository
+    private val repo = (app as App).repository
 
     private val _playlists = MutableStateFlow(store.playlists())
     val playlists: StateFlow<List<Playlist>> = _playlists.asStateFlow()
